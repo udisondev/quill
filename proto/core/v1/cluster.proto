@@ -1,0 +1,167 @@
+syntax = "proto3";
+package quill.core.v1;
+option go_package = "github.com/quill-im/quill/pkg/proto/core/v1";
+
+// Протоколы кластеризации нод.
+// См. ADR-0003 Решение 1 (Directed Routing) и Решение 4 (Load Balancing).
+
+// =============================================================================
+// Gossip Events (Directed Routing)
+// =============================================================================
+
+// ConnEventType — тип события подключения/отключения клиента.
+enum ConnEventType {
+  CONN_EVENT_TYPE_UNSPECIFIED = 0;
+
+  // Клиент подключился к ноде
+  CONN_EVENT_TYPE_CONNECT = 1;
+
+  // Клиент отключился от ноды
+  CONN_EVENT_TYPE_DISCONNECT = 2;
+}
+
+// ConnEvent — событие подключения/отключения клиента.
+// Распространяется через memberlist gossip.
+// Каждое событие подписано ed25519 ключом ноды-источника
+// для защиты от gossip poisoning.
+//
+// Constraints:
+// - Rate limit: max 100 ConnEvent/sec от одной ноды
+// - Timestamp окно: ±30 сек (защита от replay)
+message ConnEvent {
+  // Тип события
+  ConnEventType type = 1;
+
+  // Публичный ключ клиента (32 bytes ed25519)
+  bytes pubkey = 2;
+
+  // ID ноды-источника события
+  string node_id = 3;
+
+  // Unix timestamp события (секунды)
+  int64 timestamp = 4;
+
+  // Подпись события (64 bytes ed25519)
+  // Данные для подписи: type || pubkey || node_id || timestamp
+  // Позволяет верифицировать источник события
+  bytes signature = 5;
+}
+
+// =============================================================================
+// Node-to-Node Routing
+// =============================================================================
+
+// NodeEnvelope — envelope для передачи между нодами.
+// Используется в Directed Routing для доставки сообщения
+// на ноду где подключён получатель.
+message NodeEnvelope {
+  // ID целевой ноды
+  string target_node_id = 1;
+
+  // Сериализованный Envelope из envelope.proto
+  // Не парсится промежуточными нодами — только целевая нода
+  bytes envelope = 2;
+
+  // ID ноды-отправителя (для ответных ошибок)
+  string source_node_id = 3;
+
+  // Trace ID для distributed tracing (опционально)
+  string trace_id = 4;
+}
+
+// NodeEnvelopeResponse — ответ на NodeEnvelope.
+message NodeEnvelopeResponse {
+  // true если envelope доставлен получателю
+  bool delivered = 1;
+
+  // Код ошибки если delivered = false
+  DeliveryError error = 2;
+
+  // Человекочитаемое описание ошибки
+  string error_message = 3;
+}
+
+// DeliveryError — коды ошибок доставки между нодами.
+enum DeliveryError {
+  DELIVERY_ERROR_UNSPECIFIED = 0;
+
+  // Получатель не подключён к целевой ноде
+  DELIVERY_ERROR_RECIPIENT_NOT_FOUND = 1;
+
+  // Целевая нода перегружена
+  DELIVERY_ERROR_NODE_OVERLOADED = 2;
+
+  // Таймаут при доставке
+  DELIVERY_ERROR_TIMEOUT = 3;
+}
+
+// =============================================================================
+// Load Balancing
+// =============================================================================
+
+// NodeLoad — метрики нагрузки ноды.
+// Распространяется через memberlist gossip для load balancing.
+//
+// Композитный score = 0.3*conn + 0.3*msg + 0.2*bytes + 0.2*cpu
+// где каждая метрика нормализована к 0-1.
+message NodeLoad {
+  // Количество активных клиентских подключений
+  // Нормализация: connections / 10000
+  int32 connections = 1;
+
+  // Сообщений в секунду (скользящее среднее за 1 мин)
+  // Нормализация: messages_per_sec / 1000
+  double messages_per_sec = 2;
+
+  // Байт в секунду (скользящее среднее за 1 мин)
+  // Нормализация: bytes_per_sec / (10 * 1024 * 1024)
+  double bytes_per_sec = 3;
+
+  // CPU usage (0.0 - 1.0)
+  double cpu_usage = 4;
+}
+
+// NodeInfo — информация о ноде для клиентов.
+message NodeInfo {
+  // Уникальный ID ноды в кластере
+  string node_id = 1;
+
+  // Адрес для подключения клиентов (host:port)
+  string address = 2;
+
+  // Текущая нагрузка ноды
+  NodeLoad load = 3;
+
+  // true если нода здорова и принимает новые подключения
+  bool healthy = 4;
+
+  // Поддерживаемые транспорты
+  repeated TransportType transports = 5;
+}
+
+// TransportType — типы транспортов для подключения клиентов.
+enum TransportType {
+  TRANSPORT_TYPE_UNSPECIFIED = 0;
+
+  // QUIC (UDP, предпочтительный)
+  TRANSPORT_TYPE_QUIC = 1;
+
+  // WebSocket (TCP, fallback)
+  TRANSPORT_TYPE_WEBSOCKET = 2;
+}
+
+// NodeListRequest — запрос списка нод от клиента.
+message NodeListRequest {
+  // Опционально: текущие ноды клиента для исключения из результата
+  repeated string current_node_ids = 1;
+
+  // Опционально: предпочитаемый транспорт
+  TransportType preferred_transport = 2;
+}
+
+// NodeListResponse — список нод для подключения клиента.
+// Ноды отсортированы по возрастанию load score.
+message NodeListResponse {
+  // Рекомендуемые ноды (обычно 3-5 с минимальным load)
+  repeated NodeInfo nodes = 1;
+}

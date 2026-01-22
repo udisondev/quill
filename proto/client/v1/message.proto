@@ -1,0 +1,66 @@
+syntax = "proto3";
+package quill.client.v1;
+option go_package = "github.com/quill-im/quill/pkg/proto/client/v1";
+
+// ClientMessage — сообщение между клиентами.
+// Передаётся внутри Envelope.payload в зашифрованном виде.
+message ClientMessage {
+  enum Type {
+    TYPE_UNSPECIFIED = 0;
+
+    // Установка E2E шифрования
+    TYPE_HANDSHAKE_INIT = 1;
+    TYPE_HANDSHAKE_RESP = 2;
+
+    // Обычные сообщения
+    TYPE_TEXT = 10;
+    TYPE_FILE_META = 11;
+    TYPE_FILE_CHUNK = 12;
+
+    // Подтверждения
+    TYPE_ACK = 20;
+
+    // WebRTC signaling
+    TYPE_WEBRTC_OFFER = 30;
+    TYPE_WEBRTC_ANSWER = 31;
+    TYPE_WEBRTC_CANDIDATE = 32;
+  }
+  Type type = 1;
+
+  // ID сообщения для ACK
+  uint64 msg_id = 2;
+
+  // Timestamp отправки (unix ms)
+  int64 timestamp = 3;
+
+  // Type-specific payload
+  bytes content = 4;
+}
+
+message HandshakeInit {
+  bytes x25519_public_key = 1;
+}
+
+message HandshakeResp {
+  bytes x25519_public_key = 1;
+  bytes encrypted_ack = 2;
+}
+
+message TextContent {
+  string text = 1;
+  uint64 reply_to_msg_id = 2;
+}
+
+message WebRTCOffer {
+  string sdp = 1;
+}
+
+message WebRTCAnswer {
+  string sdp = 1;
+}
+
+message WebRTCCandidate {
+  string candidate = 1;
+  string sdp_mid = 2;
+  uint32 sdp_mline_index = 3;
+}

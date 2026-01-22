@@ -1,0 +1,25 @@
+server:
+  host: "0.0.0.0"
+  port: 4433
+  quic:
+    max_idle_timeout: 30s
+    max_incoming_streams: 1000
+
+cluster:
+  node_name: "node-1"
+  bind_addr: "0.0.0.0"
+  bind_port: 7946
+  seeds: []
+
+auth:
+  challenge_ttl: 30s
+  challenge_size: 32
+
+log:
+  level: "info"
+  format: "json"
+
+tls:
+  cert_file: "/etc/quill/certs/node.crt"
+  key_file: "/etc/quill/certs/node.key"
+  ca_file: "/etc/quill/certs/cluster-ca.crt"

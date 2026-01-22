@@ -1,0 +1,25 @@
+core_nodes:
+  - "localhost:4433"
+
+identity:
+  key_file: "~/.quill/identity.key"
+
+crypto:
+  cipher: "chacha20-poly1305"
+
+dedup:
+  cache_size: 10000
+  ttl: 5m
+
+retry:
+  ack_timeout: 5s
+  max_attempts: 3
+
+webrtc:
+  stun_servers:
+    - "stun:stun.l.google.com:19302"
+  turn_servers: []
+
+log:
+  level: "info"
+  format: "text"

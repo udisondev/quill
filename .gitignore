@@ -1,0 +1,28 @@
+# Binaries
+bin/
+*.exe
+
+# Generated
+pkg/proto/
+
+# IDE
+.idea/
+.vscode/
+
+# OS
+.DS_Store
+
+# Secrets
+*.key
+*.pem
+configs/*.local.yaml
+
+# Wails
+cmd/quill-desktop/frontend/node_modules/
+cmd/quill-desktop/frontend/dist/
+
+# Beads
+.beads/
+
+# Test
+coverage.out

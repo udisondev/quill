@@ -1,0 +1,97 @@
+syntax = "proto3";
+package quill.core.v1;
+option go_package = "github.com/quill-im/quill/pkg/proto/core/v1";
+
+// Протокол аутентификации клиента на ноде.
+// См. ADR-0003 Решение 2: Усиленный Challenge-Response.
+//
+// Flow:
+// 1. Клиент подключается через QUIC (TLS 1.3)
+// 2. Нода отправляет Challenge клиенту
+// 3. Клиент подписывает challenge ed25519 ключом
+// 4. Клиент отправляет AuthRequest (pubkey + signature)
+// 5. Нода верифицирует и отправляет AuthResponse
+
+// Challenge — запрос на аутентификацию от ноды к клиенту.
+// Клиент должен подписать весь challenge своим ed25519 ключом.
+//
+// Защита от атак:
+// - random: предотвращает precomputation
+// - tls_session_id: привязка к TLS сессии (защита от MITM)
+// - timestamp: окно ±5 сек (защита от replay старых challenge)
+// - challenge_id: одноразовый идентификатор (защита от replay)
+message Challenge {
+  // Случайные данные (32 bytes, crypto/rand)
+  bytes random = 1;
+
+  // TLS Session ID текущего соединения (32 bytes)
+  // Клиент получает его из TLS handshake
+  bytes tls_session_id = 2;
+
+  // Unix timestamp создания challenge (секунды)
+  // Нода отклоняет если |now - timestamp| > 5 сек
+  int64 timestamp = 3;
+
+  // Одноразовый идентификатор challenge (8 bytes)
+  // Нода хранит использованные ID в течение 10 сек TTL
+  bytes challenge_id = 4;
+}
+
+// AuthRequest — ответ клиента на Challenge.
+message AuthRequest {
+  // Публичный ключ клиента (32 bytes ed25519)
+  bytes pubkey = 1;
+
+  // Подпись challenge (64 bytes ed25519)
+  // signature = Sign(ed25519_private, Challenge.Bytes())
+  // где Challenge.Bytes() = random || tls_session_id || timestamp || challenge_id
+  bytes signature = 2;
+}
+
+// AuthResponse — результат аутентификации от ноды.
+message AuthResponse {
+  // true если аутентификация успешна
+  bool success = 1;
+
+  // Код ошибки если success = false
+  AuthError error = 2;
+
+  // Человекочитаемое описание ошибки
+  string error_message = 3;
+}
+
+// AuthError — коды ошибок аутентификации.
+enum AuthError {
+  AUTH_ERROR_UNSPECIFIED = 0;
+
+  // Подпись невалидна для данного pubkey
+  AUTH_ERROR_INVALID_SIGNATURE = 1;
+
+  // challenge_id уже использован (replay attack)
+  AUTH_ERROR_CHALLENGE_REUSED = 2;
+
+  // timestamp вне допустимого окна ±5 сек
+  AUTH_ERROR_TIMESTAMP_EXPIRED = 3;
+
+  // tls_session_id не совпадает (MITM attack)
+  AUTH_ERROR_SESSION_MISMATCH = 4;
+
+  // Слишком много попыток аутентификации с этого IP
+  AUTH_ERROR_RATE_LIMITED = 5;
+}
+
+// AuthMessage оборачивает сообщения аутентификации для WebSocket.
+// WebSocket не имеет множественных streams как QUIC, поэтому нужен явный wrapper
+// для различения типов сообщений в процессе аутентификации.
+//
+// Протокол:
+// 1. Сервер отправляет AuthMessage{challenge=...}
+// 2. Клиент отправляет AuthMessage{auth_request=...}
+// 3. Сервер отправляет AuthMessage{auth_response=...}
+message AuthMessage {
+  oneof message {
+    Challenge challenge = 1;
+    AuthRequest auth_request = 2;
+    AuthResponse auth_response = 3;
+  }
+}
