@@ -1,6 +1,6 @@
 syntax = "proto3";
 package quill.core.v1;
-option go_package = "github.com/quill-im/quill/pkg/proto/core/v1";
+option go_package = "github.com/quill-im/quill/pkg/core/proto/v1";
 
 // Envelope — единственный тип сообщения который понимает ядро.
 // Ядро не заглядывает в payload — это чёрный ящик.

@@ -2,16 +2,15 @@
 set -euo pipefail
 
 PROTO_DIR="proto"
-OUT_DIR="pkg/proto"
 
-mkdir -p "$OUT_DIR"
+mkdir -p pkg/core/proto/v1
 
-find "$PROTO_DIR" -name "*.proto" | while read -r proto_file; do
-    protoc \
-        --proto_path="$PROTO_DIR" \
-        --go_out="$OUT_DIR" \
-        --go_opt=paths=source_relative \
-        "$proto_file"
-done
+# Core proto → pkg/core/proto/v1/
+# Используем module path для правильного размещения
+protoc \
+    --proto_path="$PROTO_DIR" \
+    --go_out=. \
+    --go_opt=module=github.com/quill-im/quill \
+    "$PROTO_DIR"/core/v1/*.proto
 
-echo "✓ Proto generated: $OUT_DIR"
+echo "Proto generated: pkg/core/proto/v1/"

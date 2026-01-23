@@ -1,6 +1,6 @@
 syntax = "proto3";
 package quill.core.v1;
-option go_package = "github.com/quill-im/quill/pkg/proto/core/v1";
+option go_package = "github.com/quill-im/quill/pkg/core/proto/v1";
 
 // Протокол аутентификации клиента на ноде.
 // См. ADR-0003 Решение 2: Усиленный Challenge-Response.

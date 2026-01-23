@@ -1,0 +1,106 @@
+syntax = "proto3";
+package quill.core.v1;
+option go_package = "github.com/quill-im/quill/pkg/core/proto/v1";
+
+// ClientMessage — сообщение между клиентами.
+// Передаётся внутри Envelope.payload в зашифрованном виде.
+message ClientMessage {
+  enum Type {
+    TYPE_UNSPECIFIED = 0;
+
+    // Установка E2E шифрования
+    TYPE_HANDSHAKE_INIT = 1;
+    TYPE_HANDSHAKE_RESP = 2;
+
+    // Обычные сообщения
+    TYPE_TEXT = 10;
+    TYPE_FILE_META = 11;
+    TYPE_FILE_CHUNK = 12;
+
+    // Подтверждения
+    TYPE_ACK = 20;
+
+    // WebRTC signaling с криптографической защитой от MITM
+    TYPE_WEBRTC_OFFER = 30;
+    TYPE_WEBRTC_ANSWER = 31;
+    TYPE_WEBRTC_CANDIDATE = 32;
+  }
+  Type type = 1;
+
+  // ID сообщения для ACK
+  uint64 msg_id = 2;
+
+  // Timestamp отправки (unix ms)
+  int64 timestamp = 3;
+
+  // Type-specific payload
+  bytes content = 4;
+}
+
+message HandshakeInit {
+  bytes x25519_public_key = 1;
+}
+
+message HandshakeResp {
+  bytes x25519_public_key = 1;
+  bytes encrypted_ack = 2;
+}
+
+message TextContent {
+  string text = 1;
+  uint64 reply_to_msg_id = 2;
+}
+
+// SignedOffer — SDP offer с криптографической привязкой к ed25519 identity.
+// Защищает от MITM атак: атакующий не может подменить DTLS fingerprint,
+// так как не владеет приватным ключом отправителя.
+//
+// Workflow:
+// 1. Отправитель создаёт WebRTC offer
+// 2. Извлекает DTLS fingerprint из SDP (SHA-256, 32 bytes)
+// 3. Подписывает fingerprint ed25519 ключом: Sign(privKey, dtls_fingerprint)
+// 4. Получатель верифицирует: Verify(from_pubkey, dtls_fingerprint, signature)
+// 5. При ICE connected — проверяет соответствие fingerprint DTLS соединения
+//
+// См. ADR-0005 Решение 2: WebRTC интеграция.
+message SignedOffer {
+  // Полный SDP offer
+  // Max size: 64KB (MaxSDPSize)
+  string sdp = 1;
+
+  // DTLS fingerprint извлечённый из SDP (SHA-256, 32 bytes)
+  // Формат в SDP: a=fingerprint:sha-256 XX:XX:XX:...
+  // Здесь хранится в raw binary (без двоеточий)
+  bytes dtls_fingerprint = 2;
+
+  // Подпись fingerprint ed25519 ключом отправителя (64 bytes)
+  // signature = ed25519.Sign(private_key, dtls_fingerprint)
+  bytes signature = 3;
+}
+
+// SignedAnswer — SDP answer с криптографической привязкой к ed25519 identity.
+// Аналогично SignedOffer — защищает ответную сторону от MITM.
+//
+// Верификация:
+// 1. Verify(from_pubkey, dtls_fingerprint, signature)
+// 2. Сравнить dtls_fingerprint с извлечённым из SDP
+// 3. При DTLS handshake — проверить remote fingerprint
+message SignedAnswer {
+  // Полный SDP answer
+  // Max size: 64KB (MaxSDPSize)
+  string sdp = 1;
+
+  // DTLS fingerprint извлечённый из SDP (SHA-256, 32 bytes)
+  bytes dtls_fingerprint = 2;
+
+  // Подпись fingerprint ed25519 ключом отправителя (64 bytes)
+  bytes signature = 3;
+}
+
+// ICECandidate — ICE candidate для WebRTC.
+// Не требует подписи — fingerprint уже верифицирован в offer/answer.
+message ICECandidate {
+  string candidate = 1;
+  string sdp_mid = 2;
+  uint32 sdp_mline_index = 3;
+}

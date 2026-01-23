@@ -1,6 +1,6 @@
 syntax = "proto3";
 package quill.core.v1;
-option go_package = "github.com/quill-im/quill/pkg/proto/core/v1";
+option go_package = "github.com/quill-im/quill/pkg/core/proto/v1";
 
 // Протоколы кластеризации нод.
 // См. ADR-0003 Решение 1 (Directed Routing) и Решение 4 (Load Balancing).

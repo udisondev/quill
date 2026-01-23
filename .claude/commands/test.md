@@ -149,6 +149,51 @@ bd-xxx вернулась в in_progress из-за багов.
 - Mocks через интерфейсы
 - Golden files для сложных выводов
 
+## testing/synctest (Go 1.24+)
+
+Для тестов с временем и конкурентностью используй `testing/synctest`:
+
+```go
+//go:build goexperiment.synctest
+
+package core
+
+import (
+    "testing"
+    "testing/synctest"
+    "time"
+)
+
+func TestCleanup_Synctest(t *testing.T) {
+    synctest.Run(func() {
+        // time.Sleep выполняется мгновенно в bubble
+        time.Sleep(100 * time.Millisecond)
+        synctest.Wait()  // ждёт пока все горутины заблокированы
+
+        // проверки
+    })
+}
+```
+
+**Когда использовать:**
+- Тесты с `time.Sleep` или `time.After`
+- Тесты с polling (`waitForCondition`)
+- Тесты TTL/expiry логики
+- Тесты rate limiting с восстановлением токенов
+
+**Ключевые моменты:**
+- Build tag: `//go:build goexperiment.synctest`
+- Файлы: `*_synctest_test.go`
+- API Go 1.24: `synctest.Run(f func())`, `synctest.Wait()`
+- Fake clock начинается с 2000-01-01, продвигается мгновенно
+- Для сетевых тестов нужен `net.Pipe()` (реальный I/O не блокирует)
+
+**Примеры в проекте:**
+- `internal/core/ip_aggregate_tracker_synctest_test.go`
+- `internal/core/used_challenges_synctest_test.go`
+
+**Запуск:** `make test` (уже включает `GOEXPERIMENT=synctest`)
+
 ## Чего НЕ делать
 - Не тестируй ради coverage
 - Не тестируй приватные функции напрямую
