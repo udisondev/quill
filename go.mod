@@ -3,13 +3,17 @@ module github.com/quill-im/quill
 go 1.24.1
 
 require (
+	dario.cat/mergo v1.0.2
+	github.com/caarlos0/env/v11 v11.3.1
 	github.com/coder/websocket v1.8.14
 	github.com/hashicorp/memberlist v0.5.4
 	github.com/pion/webrtc/v4 v4.2.3
 	github.com/pressly/goose/v3 v3.26.0
 	github.com/quic-go/quic-go v0.59.0
 	github.com/shirou/gopsutil/v4 v4.25.12
+	golang.org/x/crypto v0.44.0
 	google.golang.org/protobuf v1.36.11
+	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.44.3
 )
 
@@ -56,7 +60,6 @@ require (
 	github.com/wlynxg/anet v0.0.5 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
-	golang.org/x/crypto v0.44.0 // indirect
 	golang.org/x/exp v0.0.0-20251023183803-a4bb9ffd2546 // indirect
 	golang.org/x/mod v0.29.0 // indirect
 	golang.org/x/net v0.47.0 // indirect

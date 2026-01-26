@@ -2,6 +2,7 @@ package signaling
 
 import (
 	"crypto/ed25519"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"regexp"
@@ -130,14 +131,7 @@ func ValidateSignedAnswer(answer *SignedAnswer, fromPubkey protocol.Pubkey) erro
 
 // fingerprintsEqual сравнивает два fingerprint в constant time.
 func fingerprintsEqual(a, b []byte) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	var diff byte
-	for i := range a {
-		diff |= a[i] ^ b[i]
-	}
-	return diff == 0
+	return subtle.ConstantTimeCompare(a, b) == 1
 }
 
 // CreateSignedOffer создаёт SignedOffer из SDP и приватного ключа.

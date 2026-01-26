@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+
+	"github.com/quill-im/quill/pkg/core/metrics"
 )
 
 var (
@@ -40,14 +42,25 @@ func WithNodeID(nodeID string) Option {
 	}
 }
 
+// ProviderOption настраивает NodeProvider.
+type ProviderOption func(*NodeProvider)
+
+// WithCertExpiryCollector устанавливает коллектор метрик истечения сертификатов.
+func WithCertExpiryCollector(collector *metrics.CertExpiryCollector) ProviderOption {
+	return func(p *NodeProvider) {
+		p.certExpiry = collector
+	}
+}
+
 // NodeProvider реализует Provider для node-to-node mTLS.
 type NodeProvider struct {
 	config Config
 
-	mu     sync.RWMutex
-	cert   *tls.Certificate
-	caPool *x509.CertPool
-	nodeID string
+	mu         sync.RWMutex
+	cert       *tls.Certificate
+	caPool     *x509.CertPool
+	nodeID     string
+	certExpiry *metrics.CertExpiryCollector
 }
 
 // NewNodeProvider создаёт новый провайдер TLS конфигураций.
@@ -59,6 +72,32 @@ func NewNodeProvider(cfg Config, opts ...Option) (*NodeProvider, error) {
 
 	p := &NodeProvider{
 		config: cfg,
+	}
+
+	if err := p.load(); err != nil {
+		return nil, err
+	}
+
+	slog.Info("node TLS provider initialized",
+		slog.String("node_id", p.nodeID),
+		slog.String("cert_file", cfg.CertFile),
+	)
+
+	return p, nil
+}
+
+// NewNodeProviderWithOptions создаёт провайдер с дополнительными опциями.
+func NewNodeProviderWithOptions(cfg Config, configOpts []Option, providerOpts ...ProviderOption) (*NodeProvider, error) {
+	for _, opt := range configOpts {
+		opt(&cfg)
+	}
+
+	p := &NodeProvider{
+		config: cfg,
+	}
+
+	for _, opt := range providerOpts {
+		opt(p)
 	}
 
 	if err := p.load(); err != nil {
@@ -102,7 +141,13 @@ func (p *NodeProvider) load() error {
 	p.cert = &cert
 	p.caPool = caPool
 	p.nodeID = nodeID
+	certExpiry := p.certExpiry
 	p.mu.Unlock()
+
+	// Обновляем метрики истечения сертификата
+	if certExpiry != nil {
+		certExpiry.UpdateFromTLS(nodeID, &cert)
+	}
 
 	return nil
 }
@@ -174,6 +219,28 @@ func (p *NodeProvider) Reload() error {
 // SetConfig обновляет конфигурацию (для тестов).
 func (p *NodeProvider) SetConfig(cfg Config) {
 	p.config = cfg
+}
+
+// CertExpiryCollector возвращает коллектор метрик истечения сертификатов.
+// Возвращает nil если коллектор не установлен.
+func (p *NodeProvider) CertExpiryCollector() *metrics.CertExpiryCollector {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.certExpiry
+}
+
+// SetCertExpiryCollector устанавливает коллектор метрик.
+// Полезно для установки после создания провайдера.
+func (p *NodeProvider) SetCertExpiryCollector(collector *metrics.CertExpiryCollector) {
+	p.mu.Lock()
+	p.certExpiry = collector
+	cert := p.cert
+	nodeID := p.nodeID
+	p.mu.Unlock()
+
+	if cert != nil && collector != nil {
+		collector.UpdateFromTLS(nodeID, cert)
+	}
 }
 
 // Compile-time проверка реализации интерфейса.

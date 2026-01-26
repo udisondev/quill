@@ -37,8 +37,8 @@ func newTestStorage(t *testing.T) *Storage {
 	// Create test account
 	now := time.Now().UnixMicro()
 	_, err = db.Exec(
-		"INSERT INTO account (id, pubkey, private_key, access_mode, created_at, updated_at) VALUES (1, ?, ?, 0, ?, ?)",
-		make([]byte, 32), make([]byte, 64), now, now)
+		"INSERT INTO account (id, pubkey, access_mode, created_at, updated_at) VALUES (1, ?, 0, ?, ?)",
+		make([]byte, 32), now, now)
 	if err != nil {
 		t.Fatalf("insert account: %v", err)
 	}
@@ -304,8 +304,8 @@ func TestStorage_Persistence(t *testing.T) {
 	// Create test account
 	now := time.Now().UnixMicro()
 	_, err = db.Exec(
-		"INSERT INTO account (id, pubkey, private_key, access_mode, created_at, updated_at) VALUES (1, ?, ?, 0, ?, ?)",
-		make([]byte, 32), make([]byte, 64), now, now)
+		"INSERT INTO account (id, pubkey, access_mode, created_at, updated_at) VALUES (1, ?, 0, ?, ?)",
+		make([]byte, 32), now, now)
 	if err != nil {
 		t.Fatalf("insert account: %v", err)
 	}

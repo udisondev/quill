@@ -51,6 +51,12 @@ var (
 	// ErrNilTLSProvider возвращается когда TLS provider не задан.
 	ErrNilTLSProvider = errors.New("TLS provider is required")
 
+	// ErrEncryptionNotConfigured возвращается когда шифрование не настроено.
+	ErrEncryptionNotConfigured = errors.New("encryption not configured")
+
+	// ErrKeyringNotEnabled возвращается когда keyring не включён в memberlist.
+	ErrKeyringNotEnabled = errors.New("keyring not enabled")
+
 	// ErrNodeMetaTooShort возвращается когда NodeMeta слишком короткая.
 	ErrNodeMetaTooShort = errors.New("node meta too short")
 

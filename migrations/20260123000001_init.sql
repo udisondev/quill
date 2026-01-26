@@ -3,7 +3,6 @@
 CREATE TABLE IF NOT EXISTS account (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     pubkey BLOB NOT NULL,
-    private_key BLOB NOT NULL,
     access_mode INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL

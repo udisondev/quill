@@ -107,15 +107,23 @@ func (m *MemberlistEncryption) PrimaryKey() EncryptionKey {
 
 // AllKeys возвращает все ключи: primary первым, затем secondary.
 // Memberlist использует первый ключ для шифрования, остальные для расшифровки.
+// Возвращает копии ключей для безопасности.
 func (m *MemberlistEncryption) AllKeys() [][]byte {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
 	keys := make([][]byte, 0, 1+len(m.secondaryKeys))
-	keys = append(keys, m.primaryKey[:])
 
+	// Делаем копию primary ключа
+	primaryCopy := make([]byte, EncryptionKeySize)
+	copy(primaryCopy, m.primaryKey[:])
+	keys = append(keys, primaryCopy)
+
+	// Делаем копии secondary ключей
 	for _, k := range m.secondaryKeys {
-		keys = append(keys, k[:])
+		keyCopy := make([]byte, EncryptionKeySize)
+		copy(keyCopy, k[:])
+		keys = append(keys, keyCopy)
 	}
 
 	return keys

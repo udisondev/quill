@@ -121,6 +121,14 @@ send_message(
 get_unread(to: "<role>")
 ```
 
+## Review Rules
+
+**КРИТИЧЕСКИ ВАЖНО для /review:**
+- НЕТ категории "minor" или "не блокирующие" замечания
+- Любое замечание = CHANGES_REQUESTED или исправить самому
+- APPROVED только когда 0 замечаний
+- Не применяй своё суждение о важности — следуй GO_STYLE.md буквально
+
 ## Expected Libraries
 
 - `github.com/quic-go/quic-go` - QUIC транспорт

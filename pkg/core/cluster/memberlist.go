@@ -23,6 +23,7 @@ type MemberlistCluster struct {
 
 	config   MemberlistClusterConfig
 	list     *memberlist.Memberlist
+	keyring  *memberlist.Keyring
 	delegate *GossipDelegate
 	events   *GossipEventDelegate
 
@@ -63,13 +64,10 @@ type MemberlistClusterConfig struct {
 	// PrivateKey — ed25519 приватный ключ для подписи ConnEvent.
 	PrivateKey ed25519.PrivateKey
 
-	// EncryptionKeys — ключи шифрования gossip (AES-256-GCM).
-	// Первый ключ — primary, остальные — secondary (для ротации).
-	EncryptionKeys [][]byte
-
-	// SecretKey — ключ для symmetric encryption (gossip messages).
+	// Encryption — конфигурация шифрования gossip (AES-256-GCM).
 	// Если nil, шифрование не используется.
-	SecretKey []byte
+	// Поддерживает ротацию ключей через методы AddKey/RemoveKey/RotateKey.
+	Encryption *MemberlistEncryption
 
 	// LoadProvider — провайдер метрик нагрузки для NodeMeta.
 	// Может быть nil — тогда нагрузка в NodeMeta будет нулевой.
@@ -341,9 +339,23 @@ func (mc *MemberlistCluster) buildMemberlistConfig() *memberlist.Config {
 	mlConfig.Delegate = mc.delegate
 	mlConfig.Events = mc.events
 
-	// Шифрование
-	if len(mc.config.EncryptionKeys) > 0 {
-		mlConfig.SecretKey = mc.config.EncryptionKeys[0]
+	// Шифрование через Keyring для поддержки ротации ключей
+	if mc.config.Encryption != nil {
+		keys := mc.config.Encryption.AllKeys()
+		if len(keys) > 0 {
+			keyring, err := memberlist.NewKeyring(keys[1:], keys[0])
+			if err != nil {
+				// При ошибке создания keyring используем fallback на SecretKey
+				slog.Warn("failed to create keyring, using single key",
+					slog.String("node_id", mc.config.NodeID),
+					slog.String("error", err.Error()),
+				)
+				mlConfig.SecretKey = keys[0]
+			} else {
+				mlConfig.Keyring = keyring
+				mc.keyring = keyring // сохраняем ссылку для runtime операций
+			}
+		}
 	}
 
 	// Настройки таймаутов
@@ -627,4 +639,201 @@ func (mc *MemberlistCluster) Memberlist() *memberlist.Memberlist {
 	mc.mu.RLock()
 	defer mc.mu.RUnlock()
 	return mc.list
+}
+
+// Encryption возвращает конфигурацию шифрования.
+func (mc *MemberlistCluster) Encryption() *MemberlistEncryption {
+	return mc.config.Encryption
+}
+
+// AddEncryptionKey добавляет новый ключ шифрования в keyring.
+// Ключ становится доступен для расшифровки сообщений от нод, которые уже используют этот ключ.
+// Для ротации: сначала AddEncryptionKey на всех нодах, потом UseEncryptionKey.
+func (mc *MemberlistCluster) AddEncryptionKey(key EncryptionKey) error {
+	mc.mu.RLock()
+	defer mc.mu.RUnlock()
+
+	if mc.shutdown {
+		return ErrClusterShutdown
+	}
+
+	if mc.list == nil {
+		return ErrClusterNotStarted
+	}
+
+	if mc.config.Encryption == nil {
+		return ErrEncryptionNotConfigured
+	}
+
+	// Добавляем в нашу конфигурацию
+	if err := mc.config.Encryption.AddKey(key); err != nil {
+		return fmt.Errorf("add key to encryption config: %w", err)
+	}
+
+	// Добавляем в memberlist keyring
+	keyring := mc.keyring
+	if keyring == nil {
+		return ErrKeyringNotEnabled
+	}
+
+	if err := keyring.AddKey(key[:]); err != nil {
+		// Откатываем изменение в нашей конфигурации
+		if rollbackErr := mc.config.Encryption.RemoveKey(key); rollbackErr != nil {
+			slog.Error("rollback encryption key add failed",
+				slog.String("node_id", mc.config.NodeID),
+				slog.String("error", rollbackErr.Error()),
+			)
+		}
+		return fmt.Errorf("add key to keyring: %w", err)
+	}
+
+	slog.Info("encryption key added to cluster",
+		slog.String("node_id", mc.config.NodeID),
+		slog.String("key", key.String()),
+	)
+
+	return nil
+}
+
+// RemoveEncryptionKey удаляет ключ из keyring.
+// Нельзя удалить primary ключ — сначала нужно UseEncryptionKey для смены primary.
+func (mc *MemberlistCluster) RemoveEncryptionKey(key EncryptionKey) error {
+	mc.mu.RLock()
+	defer mc.mu.RUnlock()
+
+	if mc.shutdown {
+		return ErrClusterShutdown
+	}
+
+	if mc.list == nil {
+		return ErrClusterNotStarted
+	}
+
+	if mc.config.Encryption == nil {
+		return ErrEncryptionNotConfigured
+	}
+
+	// Удаляем из memberlist keyring
+	keyring := mc.keyring
+	if keyring == nil {
+		return ErrKeyringNotEnabled
+	}
+
+	if err := keyring.RemoveKey(key[:]); err != nil {
+		return fmt.Errorf("remove key from keyring: %w", err)
+	}
+
+	// Удаляем из нашей конфигурации
+	if err := mc.config.Encryption.RemoveKey(key); err != nil {
+		// Пытаемся восстановить в keyring
+		if rollbackErr := keyring.AddKey(key[:]); rollbackErr != nil {
+			slog.Error("rollback encryption key remove failed",
+				slog.String("node_id", mc.config.NodeID),
+				slog.String("error", rollbackErr.Error()),
+			)
+		}
+		return fmt.Errorf("remove key from encryption config: %w", err)
+	}
+
+	slog.Info("encryption key removed from cluster",
+		slog.String("node_id", mc.config.NodeID),
+		slog.String("key", key.String()),
+	)
+
+	return nil
+}
+
+// UseEncryptionKey делает указанный ключ primary для шифрования исходящих сообщений.
+// Ключ должен уже существовать в keyring (через AddEncryptionKey).
+func (mc *MemberlistCluster) UseEncryptionKey(key EncryptionKey) error {
+	mc.mu.RLock()
+	defer mc.mu.RUnlock()
+
+	if mc.shutdown {
+		return ErrClusterShutdown
+	}
+
+	if mc.list == nil {
+		return ErrClusterNotStarted
+	}
+
+	if mc.config.Encryption == nil {
+		return ErrEncryptionNotConfigured
+	}
+
+	// Меняем primary в memberlist keyring
+	keyring := mc.keyring
+	if keyring == nil {
+		return ErrKeyringNotEnabled
+	}
+
+	if err := keyring.UseKey(key[:]); err != nil {
+		return fmt.Errorf("use key in keyring: %w", err)
+	}
+
+	// Меняем в нашей конфигурации
+	if err := mc.config.Encryption.RotateKey(key); err != nil {
+		// Keyring уже изменён, но это не критично — они синхронизируются
+		slog.Warn("failed to rotate key in encryption config",
+			slog.String("node_id", mc.config.NodeID),
+			slog.String("error", err.Error()),
+		)
+	}
+
+	slog.Info("encryption key rotated in cluster",
+		slog.String("node_id", mc.config.NodeID),
+		slog.String("new_primary", key.String()),
+	)
+
+	return nil
+}
+
+// GetEncryptionKeys возвращает все ключи шифрования.
+// Первый ключ — primary (используется для шифрования).
+func (mc *MemberlistCluster) GetEncryptionKeys() []EncryptionKey {
+	mc.mu.RLock()
+	defer mc.mu.RUnlock()
+
+	if mc.list == nil || mc.config.Encryption == nil {
+		return nil
+	}
+
+	keyring := mc.keyring
+	if keyring == nil {
+		return nil
+	}
+
+	rawKeys := keyring.GetKeys()
+	keys := make([]EncryptionKey, 0, len(rawKeys))
+
+	for _, raw := range rawKeys {
+		key, err := ParseEncryptionKey(raw)
+		if err != nil {
+			continue
+		}
+		keys = append(keys, key)
+	}
+
+	return keys
+}
+
+// GetPrimaryEncryptionKey возвращает текущий primary ключ шифрования.
+func (mc *MemberlistCluster) GetPrimaryEncryptionKey() (EncryptionKey, error) {
+	mc.mu.RLock()
+	defer mc.mu.RUnlock()
+
+	if mc.list == nil {
+		return EncryptionKey{}, ErrClusterNotStarted
+	}
+
+	if mc.config.Encryption == nil {
+		return EncryptionKey{}, ErrEncryptionNotConfigured
+	}
+
+	keyring := mc.keyring
+	if keyring == nil {
+		return EncryptionKey{}, ErrKeyringNotEnabled
+	}
+
+	return ParseEncryptionKey(keyring.GetPrimaryKey())
 }

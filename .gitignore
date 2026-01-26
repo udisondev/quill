@@ -26,3 +26,6 @@ cmd/quill-desktop/frontend/dist/
 
 # Test
 coverage.out
+
+# Dev cluster
+.dev/

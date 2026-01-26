@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/quill-im/quill/pkg/core/metrics"
 )
 
 // Значения по умолчанию для IPAggregateTracker (ADR-0003).
@@ -18,11 +20,12 @@ const (
 // IPAggregateTracker ограничивает суммарный трафик со всех pubkeys одного IP.
 // Защищает от Sybil-атак, когда атакующий создаёт множество идентичностей.
 type IPAggregateTracker struct {
-	mu         sync.Mutex
-	buckets    map[netip.Addr]*TokenBucket
-	rate       float64
-	burst      float64
-	idleExpiry time.Duration
+	mu               sync.Mutex
+	buckets          map[netip.Addr]*TokenBucket
+	rate             float64
+	burst            float64
+	idleExpiry       time.Duration
+	securityRecorder metrics.SecurityEventRecorder
 }
 
 // IPTrackerOption — функциональная опция для настройки IPAggregateTracker.
@@ -49,13 +52,21 @@ func WithIdleExpiry(d time.Duration) IPTrackerOption {
 	}
 }
 
+// WithIPSecurityRecorder устанавливает рекордер security событий.
+func WithIPSecurityRecorder(recorder metrics.SecurityEventRecorder) IPTrackerOption {
+	return func(t *IPAggregateTracker) {
+		t.securityRecorder = recorder
+	}
+}
+
 // NewIPAggregateTracker создаёт tracker с указанными опциями.
 func NewIPAggregateTracker(opts ...IPTrackerOption) *IPAggregateTracker {
 	t := &IPAggregateTracker{
-		buckets:    make(map[netip.Addr]*TokenBucket),
-		rate:       DefaultIPTrackerRate,
-		burst:      DefaultIPTrackerBurst,
-		idleExpiry: DefaultIPTrackerIdleExpiry,
+		buckets:          make(map[netip.Addr]*TokenBucket),
+		rate:             DefaultIPTrackerRate,
+		burst:            DefaultIPTrackerBurst,
+		idleExpiry:       DefaultIPTrackerIdleExpiry,
+		securityRecorder: metrics.NopSecurityRecorder{},
 	}
 
 	for _, opt := range opts {
@@ -77,7 +88,11 @@ func (t *IPAggregateTracker) Allow(ip netip.Addr) bool {
 		t.buckets[ip] = bucket
 	}
 
-	return bucket.Allow()
+	allowed := bucket.Allow()
+	if !allowed {
+		t.securityRecorder.Record(metrics.EventRateLimitIP)
+	}
+	return allowed
 }
 
 // Cleanup удаляет неактивные bucket'ы.

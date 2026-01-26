@@ -304,7 +304,11 @@ func (m *PeerManager) handleOffer(fromPubkey protocol.Pubkey, offer *signaling.S
 		}
 		// Если connecting — применяем glare resolution (меньший pubkey выигрывает).
 		if state == StateConnecting {
-			localPubkey, _ := protocol.PubkeyFromEd25519(m.privateKey.Public().(ed25519.PublicKey))
+			localPubkey, err := protocol.PubkeyFromEd25519(m.privateKey.Public().(ed25519.PublicKey))
+			if err != nil {
+				slog.Error("failed to convert local pubkey", slog.Any("error", err))
+				return
+			}
 			if bytes.Compare(localPubkey.Bytes(), fromPubkey.Bytes()) < 0 {
 				slog.Debug("glare resolution: local wins, ignoring offer",
 					slog.String("from", fromPubkey.String()),

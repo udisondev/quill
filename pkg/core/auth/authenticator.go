@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/quill-im/quill/pkg/challenge"
+	"github.com/quill-im/quill/pkg/core/metrics"
 	pb "github.com/quill-im/quill/pkg/core/proto/v1"
 )
 
@@ -36,16 +37,35 @@ func DefaultConfig() Config {
 
 // Authenticator выполняет challenge-response аутентификацию клиентов.
 type Authenticator struct {
-	config         Config
-	usedChallenges *UsedChallenges
+	config           Config
+	usedChallenges   *UsedChallenges
+	securityRecorder metrics.SecurityEventRecorder
+}
+
+// Option настраивает Authenticator.
+type Option func(*Authenticator)
+
+// WithSecurityRecorder устанавливает рекордер security событий.
+// Если не установлен, используется NopSecurityRecorder.
+func WithSecurityRecorder(recorder metrics.SecurityEventRecorder) Option {
+	return func(a *Authenticator) {
+		a.securityRecorder = recorder
+	}
 }
 
 // NewAuthenticator создаёт новый Authenticator.
-func NewAuthenticator(config Config) *Authenticator {
-	return &Authenticator{
-		config:         config,
-		usedChallenges: NewUsedChallenges(config.ChallengeTTL),
+func NewAuthenticator(config Config, opts ...Option) *Authenticator {
+	a := &Authenticator{
+		config:           config,
+		usedChallenges:   NewUsedChallenges(config.ChallengeTTL),
+		securityRecorder: metrics.NopSecurityRecorder{},
 	}
+
+	for _, opt := range opts {
+		opt(a)
+	}
+
+	return a
 }
 
 // Start запускает фоновые процессы (очистка challenge).
@@ -92,6 +112,7 @@ func (a *Authenticator) Verify(
 	// 1. Проверяем TLS session ID (защита от MITM)
 	if !bytes.Equal(ch.GetTlsSessionId(), currentTLSSessionID) {
 		slog.Warn("auth failed: TLS session mismatch")
+		a.securityRecorder.Record(metrics.EventAuthSessionMismatch)
 		return Result{
 			Success:      false,
 			Error:        pb.AuthError_AUTH_ERROR_SESSION_MISMATCH,
@@ -105,6 +126,7 @@ func (a *Authenticator) Verify(
 			slog.Int64("challenge_ts", ch.GetTimestamp()),
 			slog.Int64("now", time.Now().Unix()),
 		)
+		a.securityRecorder.Record(metrics.EventAuthTimestampExpired)
 		return Result{
 			Success:      false,
 			Error:        pb.AuthError_AUTH_ERROR_TIMESTAMP_EXPIRED,
@@ -118,6 +140,7 @@ func (a *Authenticator) Verify(
 		slog.Warn("auth failed: invalid pubkey size",
 			slog.Int("size", len(pubkey)),
 		)
+		a.securityRecorder.Record(metrics.EventAuthInvalidSignature)
 		return Result{
 			Success:      false,
 			Error:        pb.AuthError_AUTH_ERROR_INVALID_SIGNATURE,
@@ -131,6 +154,7 @@ func (a *Authenticator) Verify(
 		slog.Warn("auth failed: invalid signature size",
 			slog.Int("size", len(signature)),
 		)
+		a.securityRecorder.Record(metrics.EventAuthInvalidSignature)
 		return Result{
 			Success:      false,
 			Error:        pb.AuthError_AUTH_ERROR_INVALID_SIGNATURE,
@@ -141,6 +165,7 @@ func (a *Authenticator) Verify(
 	challengeBytes := ChallengeBytes(ch)
 	if !ed25519.Verify(pubkey, challengeBytes, signature) {
 		slog.Warn("auth failed: invalid signature")
+		a.securityRecorder.Record(metrics.EventAuthInvalidSignature)
 		return Result{
 			Success:      false,
 			Error:        pb.AuthError_AUTH_ERROR_INVALID_SIGNATURE,
@@ -154,6 +179,7 @@ func (a *Authenticator) Verify(
 	challengeID := ExtractChallengeID(ch)
 	if !a.usedChallenges.MarkUsed(challengeID) {
 		slog.Warn("auth failed: challenge_id reused")
+		a.securityRecorder.Record(metrics.EventAuthChallengeReused)
 		return Result{
 			Success:      false,
 			Error:        pb.AuthError_AUTH_ERROR_CHALLENGE_REUSED,

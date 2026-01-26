@@ -3,6 +3,8 @@ package ratelimit
 import (
 	"sync"
 	"time"
+
+	"github.com/quill-im/quill/pkg/core/metrics"
 )
 
 const (
@@ -25,25 +27,43 @@ const (
 // Использует TokenBucket для каждой ноды отдельно.
 // Защита от gossip flooding: нода не может отправлять больше 100 ConnEvent/sec.
 type ConnEventLimiter struct {
-	mu      sync.RWMutex
-	buckets map[string]*TokenBucket
-	rate    float64
-	burst   float64
+	mu               sync.RWMutex
+	buckets          map[string]*TokenBucket
+	rate             float64
+	burst            float64
+	securityRecorder metrics.SecurityEventRecorder
+}
+
+// ConnEventLimiterOption настраивает ConnEventLimiter.
+type ConnEventLimiterOption func(*ConnEventLimiter)
+
+// WithConnEventSecurityRecorder устанавливает рекордер security событий.
+func WithConnEventSecurityRecorder(recorder metrics.SecurityEventRecorder) ConnEventLimiterOption {
+	return func(l *ConnEventLimiter) {
+		l.securityRecorder = recorder
+	}
 }
 
 // NewConnEventLimiter создаёт новый limiter с указанными параметрами.
-func NewConnEventLimiter(rate, burst float64) *ConnEventLimiter {
-	return &ConnEventLimiter{
-		buckets: make(map[string]*TokenBucket),
-		rate:    rate,
-		burst:   burst,
+func NewConnEventLimiter(rate, burst float64, opts ...ConnEventLimiterOption) *ConnEventLimiter {
+	l := &ConnEventLimiter{
+		buckets:          make(map[string]*TokenBucket),
+		rate:             rate,
+		burst:            burst,
+		securityRecorder: metrics.NopSecurityRecorder{},
 	}
+
+	for _, opt := range opts {
+		opt(l)
+	}
+
+	return l
 }
 
 // NewDefaultConnEventLimiter создаёт limiter с параметрами по умолчанию.
 // rate = 100 events/sec, burst = 200.
-func NewDefaultConnEventLimiter() *ConnEventLimiter {
-	return NewConnEventLimiter(DefaultConnEventRate, DefaultConnEventBurst)
+func NewDefaultConnEventLimiter(opts ...ConnEventLimiterOption) *ConnEventLimiter {
+	return NewConnEventLimiter(DefaultConnEventRate, DefaultConnEventBurst, opts...)
 }
 
 // Allow проверяет, может ли нода отправить ConnEvent.
@@ -58,7 +78,11 @@ func (l *ConnEventLimiter) Allow(nodeID string) bool {
 		l.buckets[nodeID] = bucket
 	}
 
-	return bucket.Allow()
+	allowed := bucket.Allow()
+	if !allowed {
+		l.securityRecorder.Record(metrics.EventRateLimitConnEvent)
+	}
+	return allowed
 }
 
 // AllowN проверяет, может ли нода отправить n ConnEvent.
@@ -72,7 +96,11 @@ func (l *ConnEventLimiter) AllowN(nodeID string, n int) bool {
 		l.buckets[nodeID] = bucket
 	}
 
-	return bucket.AllowN(float64(n))
+	allowed := bucket.AllowN(float64(n))
+	if !allowed {
+		l.securityRecorder.Record(metrics.EventRateLimitConnEvent)
+	}
+	return allowed
 }
 
 // Cleanup удаляет неактивные buckets для освобождения памяти.

@@ -1,9 +1,12 @@
 package p2p
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"crypto/subtle"
+	"crypto/x509"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -153,11 +156,32 @@ func (p *PeerConnection) Dial(ctx context.Context) error {
 	case <-ctx.Done():
 		p.setState(StateFailed)
 		return ctx.Err()
+	case <-p.closedCh:
+		return ErrPeerConnectionClosed
 	case <-gatherComplete:
 	}
 
+	// Проверяем что соединение не было закрыто (glare resolution).
+	if p.closed.Load() {
+		return ErrPeerConnectionClosed
+	}
+
 	// Создаём подписанный offer.
-	signedOffer, err := signaling.CreateSignedOffer(p.pc.LocalDescription().SDP, p.config.PrivateKey)
+	p.mu.RLock()
+	pc := p.pc
+	p.mu.RUnlock()
+
+	if pc == nil {
+		return ErrPeerConnectionClosed
+	}
+
+	localDesc := pc.LocalDescription()
+	if localDesc == nil {
+		p.setState(StateFailed)
+		return errors.New("local description not set")
+	}
+
+	signedOffer, err := signaling.CreateSignedOffer(localDesc.SDP, p.config.PrivateKey)
 	if err != nil {
 		p.setState(StateFailed)
 		return fmt.Errorf("create signed offer: %w", err)
@@ -537,7 +561,9 @@ func (p *PeerConnection) setupDataChannel(dc *webrtc.DataChannel) {
 	})
 }
 
-// verifyRemoteFingerprint проверяет fingerprint удалённой стороны.
+// verifyRemoteFingerprint проверяет fingerprint удалённой стороны на DTLS уровне.
+// Это defense-in-depth проверка: fingerprint уже верифицирован на signaling уровне
+// (подписан ed25519), здесь мы сверяем что DTLS certificate соответствует заявленному.
 func (p *PeerConnection) verifyRemoteFingerprint() error {
 	if p.expectedRemoteFingerprint == nil {
 		// Нет ожидаемого fingerprint — пропускаем проверку.
@@ -552,21 +578,53 @@ func (p *PeerConnection) verifyRemoteFingerprint() error {
 		return ErrInvalidState
 	}
 
-	// Получаем remote fingerprint из DTLS certificate.
-	stats := pc.GetStats()
-	for _, stat := range stats {
-		if cert, ok := stat.(webrtc.CertificateStats); ok {
-			// Сравниваем fingerprints.
-			actualFingerprint := cert.FingerprintAlgorithm
-			_ = actualFingerprint // TODO: extract actual fingerprint bytes
-
-			// Для упрощения пока сравниваем строковое представление.
-			// В продакшене нужно извлекать bytes из certificate.
-		}
+	// Получаем DTLS transport через SCTP.
+	sctp := pc.SCTP()
+	if sctp == nil {
+		slog.Debug("SCTP transport not available, skipping DTLS fingerprint verification",
+			slog.String("remote", p.remotePubkey.String()),
+		)
+		return nil
 	}
 
-	// TODO: Реализовать извлечение fingerprint из DTLS certificate.
-	// Пока возвращаем nil (проверка на уровне signaling).
+	dtls := sctp.Transport()
+	if dtls == nil {
+		slog.Debug("DTLS transport not available, skipping DTLS fingerprint verification",
+			slog.String("remote", p.remotePubkey.String()),
+		)
+		return nil
+	}
+
+	// Получаем raw certificate удалённой стороны.
+	remoteCertBytes := dtls.GetRemoteCertificate()
+	if len(remoteCertBytes) == 0 {
+		slog.Debug("remote certificate not yet available, skipping DTLS fingerprint verification",
+			slog.String("remote", p.remotePubkey.String()),
+		)
+		return nil
+	}
+
+	// Парсим X.509 certificate.
+	remoteCert, err := x509.ParseCertificate(remoteCertBytes)
+	if err != nil {
+		return fmt.Errorf("parse remote certificate: %w", err)
+	}
+
+	// Вычисляем SHA-256 fingerprint от DER-encoded certificate.
+	actualFingerprint := sha256.Sum256(remoteCert.Raw)
+
+	// Сравниваем с ожидаемым fingerprint в constant time.
+	if subtle.ConstantTimeCompare(actualFingerprint[:], p.expectedRemoteFingerprint) != 1 {
+		slog.Warn("DTLS fingerprint mismatch",
+			slog.String("remote", p.remotePubkey.String()),
+		)
+		return ErrFingerprintMismatch
+	}
+
+	slog.Debug("DTLS fingerprint verified",
+		slog.String("remote", p.remotePubkey.String()),
+	)
+
 	return nil
 }
 
@@ -634,7 +692,7 @@ func VerifySignedAnswer(answer *signaling.SignedAnswer, fromPubkey protocol.Pubk
 // VerifyRemoteFingerprintFromSDP проверяет что fingerprint в signed message
 // совпадает с ожидаемым fingerprint удалённой стороны.
 func VerifyRemoteFingerprintFromSDP(expectedFingerprint, actualFingerprint []byte) error {
-	if !bytes.Equal(expectedFingerprint, actualFingerprint) {
+	if subtle.ConstantTimeCompare(expectedFingerprint, actualFingerprint) != 1 {
 		return ErrFingerprintMismatch
 	}
 	return nil
